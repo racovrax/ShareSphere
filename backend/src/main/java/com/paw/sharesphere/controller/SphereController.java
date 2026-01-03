@@ -1,8 +1,6 @@
 package com.paw.sharesphere.controller;
 
-import com.paw.sharesphere.dto.InviteRequestDto;
-import com.paw.sharesphere.dto.SphereDto;
-import com.paw.sharesphere.dto.SphereResponseDto;
+import com.paw.sharesphere.dto.*;
 import com.paw.sharesphere.service.SphereService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -33,17 +31,12 @@ public class SphereController {
         return ResponseEntity.ok(sphereService.getUserSpheres(authentication.getName()));
     }
 
-    @GetMapping("/{sphereId}")
-    public ResponseEntity<SphereResponseDto> getSphere(@PathVariable Long sphereId, Authentication authentication) {
-        return ResponseEntity.ok(sphereService.getSphere(sphereId, authentication.getName()));
-    }
-
     @GetMapping("/{id}")
-    public ResponseEntity<SphereResponseDto> getSphereById(
+    public ResponseEntity<SphereDetailDto> getSphereById(
             @PathVariable Long id,
             Authentication authentication
     ) {
-        return ResponseEntity.ok(sphereService.getSphereById(id, authentication.getName()));
+        return ResponseEntity.ok(sphereService.getSphereDetails(id, authentication.getName()));
     }
 
     // --- TICKET #24 ---
@@ -54,6 +47,16 @@ public class SphereController {
             Authentication authentication
     ) {
         sphereService.inviteUser(id, authentication.getName(), inviteDto.email());
+        return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/{id}/members")
+    public ResponseEntity<Void> addMemberToSphere(
+            @PathVariable Long id,
+            @Valid @RequestBody AddMemberRequestDto addMemberDto,
+            Authentication authentication
+    ) {
+        sphereService.addMemberToSphere(id, addMemberDto.userId(), authentication.getName());
         return ResponseEntity.ok().build();
     }
 }
