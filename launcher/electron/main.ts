@@ -97,7 +97,15 @@ async function createWindow() {
 }
 
 function getLogPath(): string {
-  return path.join(app.getPath('userData'), 'launcher.log');
+  const p = path.join(app.getPath('userData'), 'launcher.log');
+  // Ensure the directory exists and the file exists early so users can always find it.
+  try {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    if (!fs.existsSync(p)) fs.writeFileSync(p, '');
+  } catch {
+    // ignore
+  }
+  return p;
 }
 
 function logLine(line: string) {
@@ -183,12 +191,24 @@ async function diagnostics() {
 app.whenReady().then(async () => {
   ipcMain.handle('sharesphere:diagnostics', diagnostics);
 
+  // Create log file ASAP so it exists even if startup fails very early.
+  void getLogPath();
+
   try {
     await boot();
   } catch (e: any) {
     const msg = e?.shortMessage || e?.message || String(e);
+    const original = e?.original;
+    const stderr = original?.stderr || original?.shortMessage || '';
+    if (stderr) logLine(`boot failed stderr: ${stderr}`);
+
     logLine(`boot failed: ${msg}`);
-    await dialog.showErrorBox('ShareSphere failed to start', `${msg}\n\nLog: ${getLogPath()}`);
+
+    const logPath = getLogPath();
+    await dialog.showErrorBox(
+      'ShareSphere failed to start',
+      `${msg}\n\nLog file location:\n${logPath}\n\nIf the file is empty, Docker/Compose likely failed before any output was produced.`
+    );
     app.quit();
   }
 

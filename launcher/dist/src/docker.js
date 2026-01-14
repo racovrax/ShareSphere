@@ -147,17 +147,32 @@ async function tryStartDockerDesktopWindows() {
         return false;
     }
 }
+async function dockerDaemonReady(dockerCmd) {
+    // On Windows, `docker version` can sometimes succeed even when the engine/pipe
+    // used by `docker compose` isn’t ready yet. `docker info` is a better signal.
+    try {
+        await execa(dockerCmd, ['info'], { stdio: 'ignore' });
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
 export async function ensureDockerRunning() {
     const dockerCmd = await resolveDockerCmd();
     try {
+        // Prefer daemon readiness check; fallback to version for older edge cases.
+        if (await dockerDaemonReady(dockerCmd))
+            return;
         await execa(dockerCmd, ['version'], { stdio: 'ignore' });
-        return;
+        // If version works but info doesn’t, treat it as not ready.
+        throw Object.assign(new Error('Docker daemon not ready'), { code: 'DOCKER_NOT_READY' });
     }
     catch (e) {
         const raw = (e?.shortMessage || e?.message || String(e));
         const msg = raw.toLowerCase();
         // If docker binary truly isn't found.
-        if (msg.includes('enoent') || msg.includes('not recognized') || msg.includes('cannot find the file') && dockerCmd === 'docker') {
+        if (msg.includes('enoent') || msg.includes('not recognized') || (msg.includes('cannot find the file') && dockerCmd === 'docker')) {
             throw new Error('Docker was not found. Install Docker (Docker Desktop on Windows/macOS, Docker Engine on Linux) and try again.');
         }
         // Windows-specific: if we resolved an absolute docker.exe but version fails,
@@ -165,25 +180,29 @@ export async function ensureDockerRunning() {
         const resolvedBinaryExists = process.platform === 'win32' && dockerCmd !== 'docker';
         // If daemon isn't running / not reachable: try to start Docker Desktop.
         const looksLikeDaemonNotRunning = resolvedBinaryExists ||
+            msg.includes('docker daemon') ||
             msg.includes('is the docker daemon running') ||
             msg.includes('cannot connect') ||
             msg.includes('error during connect') ||
             msg.includes('this error may indicate that the docker daemon is not running') ||
             msg.includes('open //./pipe/docker_engine') ||
             msg.includes('open \\\\.\\pipe\\docker_engine') ||
+            msg.includes('open //./pipe/dockerd') ||
+            msg.includes('dockerdesktoplinuxengine') ||
             msg.includes('the system cannot find the file specified');
         if (looksLikeDaemonNotRunning) {
             if (process.platform === 'win32') {
                 const started = await tryStartDockerDesktopWindows();
-                const deadline = Date.now() + 180_000;
+                const deadline = Date.now() + 240_000;
                 while (Date.now() < deadline) {
                     try {
-                        await execa(dockerCmd, ['version'], { stdio: 'ignore' });
-                        return;
+                        if (await dockerDaemonReady(dockerCmd))
+                            return;
                     }
                     catch {
-                        await sleep(1_000);
+                        // ignore
                     }
+                    await sleep(1_000);
                 }
                 if (started) {
                     throw new Error('Docker Desktop was started but is still not ready. Please wait for Docker Desktop to finish starting, then try again.');
@@ -205,10 +224,12 @@ async function runOrThrow(cmd, args) {
     }
     catch (e) {
         const msg = `Command failed with exit code ${e?.exitCode ?? 'unknown'}: ${formatCmd(cmd, args)}`;
-        // Preserve a shorter message for UI, but keep full details on the error
         const err = new Error(msg);
         err.shortMessage = msg;
         err.original = e;
+        // Bubble up stderr/stdout so GUI layer can log it.
+        err.stderr = e?.stderr;
+        err.stdout = e?.stdout;
         throw err;
     }
 }
